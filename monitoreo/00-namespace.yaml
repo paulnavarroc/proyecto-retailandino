@@ -1,0 +1,7 @@
+# Zona de observabilidad: Prometheus, Grafana y blackbox-exporter.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoreo
+  labels:
+    zona: monitoreo

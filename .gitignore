@@ -1,0 +1,8 @@
+evidencias/
+*.tar
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+docs/informe/fuentes/informe-apa.md
+docs/

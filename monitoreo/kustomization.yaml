@@ -1,0 +1,44 @@
+# Todo el monitoreo se instala con:  kubectl apply -k monitoreo
+# (lo hace scripts\monitoreo.ps1). Los archivos de config/ y dashboards/ se convierten en ConfigMaps;
+# si se edita alguno, kustomize cambia el nombre del ConfigMap y el pod se reinicia solo con la versión nueva.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - 00-namespace.yaml
+  - plataforma/metrics-server-v0.8.0.yaml
+  - plataforma/kube-state-metrics-v2.16.0.yaml
+  - 10-prometheus.yaml
+  - 11-blackbox.yaml
+  - 20-grafana.yaml
+  - 30-ingress.yaml
+  - 40-networkpolicies.yaml
+
+configMapGenerator:
+  - name: prometheus-config
+    namespace: monitoreo
+    files: [config/prometheus.yml, config/reglas.yml]
+  - name: blackbox-config
+    namespace: monitoreo
+    files: [config/blackbox.yml]
+  - name: grafana-datasources
+    namespace: monitoreo
+    files: [config/grafana-datasources.yml]
+  - name: grafana-proveedores
+    namespace: monitoreo
+    files: [config/grafana-dashboards.yml]
+  - name: grafana-dashboards
+    namespace: monitoreo
+    files: [dashboards/retailandino.json]
+
+# metrics-server y kube-state-metrics también van al control-plane: así el HPA y las métricas
+# de réplicas siguen funcionando cuando se apaga un worker en la prueba de caída.
+patches:
+  - target: { kind: Deployment, name: "metrics-server|kube-state-metrics", namespace: kube-system }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/nodeSelector/node-role.kubernetes.io~1control-plane
+        value: ""
+      - op: add
+        path: /spec/template/spec/tolerations
+        value:
+          - { key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule }

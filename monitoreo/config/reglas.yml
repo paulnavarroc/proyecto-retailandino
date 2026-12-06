@@ -1,0 +1,40 @@
+# Alertas de RetailAndino. Se ven en Prometheus > Alerts (http://127.0.0.1:8088/prometheus/alerts).
+groups:
+  - name: retailandino
+    rules:
+      - alert: ServicioNoDisponible
+        expr: probe_success == 0
+        for: 20s
+        labels: { severidad: critica }
+        annotations:
+          resumen: "{{ $labels.servicio }} no responde ({{ $labels.objetivo }})"
+
+      - alert: ReplicasIncompletas
+        expr: |
+          kube_deployment_status_replicas_available{namespace=~"privada|publica"}
+            < kube_deployment_spec_replicas{namespace=~"privada|publica"}
+        for: 30s
+        labels: { severidad: advertencia }
+        annotations:
+          resumen: "{{ $labels.deployment }} tiene menos réplicas disponibles de las deseadas"
+
+      - alert: NodoCaido
+        expr: kube_node_status_condition{condition="Ready",status="true"} == 0
+        for: 10s
+        labels: { severidad: critica }
+        annotations:
+          resumen: "El nodo {{ $labels.node }} no está listo"
+
+      - alert: LatenciaAlta
+        expr: |
+          histogram_quantile(0.95, sum by (le, servicio) (rate(http_request_duration_seconds_bucket[1m]))) > 0.5
+        for: 1m
+        labels: { severidad: advertencia }
+        annotations:
+          resumen: "Latencia p95 de {{ $labels.servicio }} mayor a 500 ms"
+
+      - alert: PodReiniciandose
+        expr: increase(kube_pod_container_status_restarts_total{namespace=~"privada|publica"}[5m]) > 2
+        labels: { severidad: advertencia }
+        annotations:
+          resumen: "{{ $labels.pod }} se reinició más de 2 veces en 5 minutos"

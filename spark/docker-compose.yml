@@ -1,0 +1,96 @@
+# RetailAndino S.A.C. - Modulo 3: Procesamiento Distribuido (Big Data)
+# Cluster Apache Spark standalone: 1 Master + 2 Workers + History Server
+#
+# Forma recomendada (desde la raiz del proyecto):
+#   powershell -ExecutionPolicy Bypass -File .\scripts\spark.ps1
+#
+# Uso manual (desde esta carpeta spark\):
+#   docker compose up -d          (levanta el cluster)
+#   docker compose ps             (verifica que los 4 contenedores esten "running")
+#   docker compose down           (apaga el cluster)
+#
+# Interfaces web:
+#   http://localhost:8080   Spark Master UI (debe mostrar 2 workers ALIVE)
+#   http://localhost:4040   Spark UI del job en ejecucion (DAG, Stages, SQL)
+#   http://localhost:18080  History Server (DAG de los jobs ya terminados)
+#
+# Las UIs de los workers no se publican en Windows (algunos puertos, como el 8082,
+# estan reservados por Hyper-V). Su estado se ve en la UI del Master (:8080).
+
+name: retailandino-spark
+
+x-spark-comun: &spark-comun
+  image: apache/spark:3.5.3
+  user: root
+  networks:
+    - red-spark
+  volumes:
+    - ./datos:/opt/spark-data
+    - ./jobs:/opt/spark-jobs
+    - ./salida:/opt/spark-salida
+    - ./eventos:/opt/spark-events
+
+services:
+  spark-master:
+    <<: *spark-comun
+    container_name: spark-master
+    hostname: spark-master
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master
+    environment:
+      - SPARK_MASTER_HOST=spark-master
+      - SPARK_MASTER_PORT=7077
+      - SPARK_MASTER_WEBUI_PORT=8080
+    ports:
+      - "8080:8080"   # UI del Master
+      - "7077:7077"   # puerto del cluster
+      - "4040:4040"   # UI del driver (job en ejecucion)
+
+  spark-worker-1:
+    <<: *spark-comun
+    container_name: spark-worker-1
+    hostname: spark-worker-1
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
+    depends_on:
+      - spark-master
+    environment:
+      - SPARK_WORKER_CORES=2
+      - SPARK_WORKER_MEMORY=1g
+      - SPARK_WORKER_WEBUI_PORT=8081
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 1536m
+
+  spark-worker-2:
+    <<: *spark-comun
+    container_name: spark-worker-2
+    hostname: spark-worker-2
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
+    depends_on:
+      - spark-master
+    environment:
+      - SPARK_WORKER_CORES=2
+      - SPARK_WORKER_MEMORY=1g
+      - SPARK_WORKER_WEBUI_PORT=8081
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 1536m
+
+  spark-history:
+    <<: *spark-comun
+    container_name: spark-history
+    hostname: spark-history
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.history.HistoryServer
+    depends_on:
+      - spark-master
+    environment:
+      - SPARK_HISTORY_OPTS=-Dspark.history.fs.logDirectory=/opt/spark-events
+    ports:
+      - "18080:18080"
+
+networks:
+  red-spark:
+    driver: bridge

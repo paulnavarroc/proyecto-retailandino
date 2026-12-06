@@ -1,0 +1,4 @@
+# Datos generados (se recrean con datos/generar_dataset.py, semilla fija)
+datos/*.csv
+salida/
+eventos/

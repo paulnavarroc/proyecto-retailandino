@@ -1,0 +1,24 @@
+# Clúster local de RetailAndino: 1 control-plane + 2 workers (kind = Kubernetes dentro de Docker).
+# Cada nodo es un contenedor de Docker; apagar uno con "docker stop" simula la caída de un servidor.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: retailandino
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.34.0
+    labels:
+      ingress-ready: "true"        # el Ingress NGINX se instala en este nodo
+    extraPortMappings:
+      # Puerta de entrada pública: http://localhost:8088 -> Ingress (puerto 80 dentro del clúster).
+      # Se usa 8088 para no chocar con la Spark UI (8080) ni con IIS (80).
+      - containerPort: 80
+        hostPort: 8088
+        protocol: TCP
+  - role: worker
+    image: kindest/node:v1.34.0
+    labels:
+      rol: aplicaciones
+  - role: worker
+    image: kindest/node:v1.34.0
+    labels:
+      rol: aplicaciones

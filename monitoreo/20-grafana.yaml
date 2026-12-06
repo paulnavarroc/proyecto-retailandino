@@ -1,0 +1,90 @@
+# Grafana: dashboards de la tienda. Se entra por el mismo balanceador: http://127.0.0.1:8088/grafana/
+apiVersion: v1
+kind: Secret
+metadata:
+  name: grafana-admin
+  namespace: monitoreo
+type: Opaque
+stringData:
+  usuario: admin
+  clave: RetailAndino2026     # credencial de laboratorio
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  namespace: monitoreo
+  labels: { app: grafana }
+spec:
+  selector: { app: grafana }
+  ports:
+    - name: http
+      port: 3000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  namespace: monitoreo
+  labels: { app: grafana }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: grafana }
+  template:
+    metadata:
+      labels: { app: grafana }
+    spec:
+      enableServiceLinks: false
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
+      tolerations:
+        - { key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 472
+        fsGroup: 472
+      containers:
+        - name: grafana
+          image: grafana/grafana:12.1.0
+          ports:
+            - containerPort: 3000
+          env:
+            - { name: GF_SECURITY_ADMIN_USER,     valueFrom: { secretKeyRef: { name: grafana-admin, key: usuario } } }
+            - { name: GF_SECURITY_ADMIN_PASSWORD, valueFrom: { secretKeyRef: { name: grafana-admin, key: clave } } }
+            - { name: GF_SERVER_ROOT_URL, value: "http://127.0.0.1:8088/grafana/" }
+            - { name: GF_SERVER_SERVE_FROM_SUB_PATH, value: "true" }
+            - { name: GF_AUTH_ANONYMOUS_ENABLED, value: "true" }       # cualquiera puede VER los dashboards
+            - { name: GF_AUTH_ANONYMOUS_ORG_ROLE, value: Viewer }
+            - { name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH, value: /var/lib/grafana/dashboards/retailandino.json }
+            - { name: GF_ANALYTICS_REPORTING_ENABLED, value: "false" }
+            - { name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false" }
+            - { name: GF_NEWS_NEWS_FEED_ENABLED, value: "false" }
+            - { name: GF_PLUGINS_PREINSTALL_DISABLED, value: "true" }        # no descargar plugins extra
+          resources:
+            requests: { cpu: 50m,  memory: 128Mi, ephemeral-storage: 50Mi }
+            limits:   { cpu: 500m, memory: 384Mi, ephemeral-storage: 300Mi }
+          readinessProbe:
+            httpGet: { path: /api/health, port: 3000 }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /api/health, port: 3000 }
+            initialDelaySeconds: 60
+            periodSeconds: 15
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: datos, mountPath: /var/lib/grafana }
+            - { name: dashboards, mountPath: /var/lib/grafana/dashboards }
+            - { name: fuentes, mountPath: /etc/grafana/provisioning/datasources }
+            - { name: proveedores, mountPath: /etc/grafana/provisioning/dashboards }
+      volumes:
+        - name: datos
+          emptyDir: { sizeLimit: 200Mi }
+        - name: dashboards
+          configMap: { name: grafana-dashboards }
+        - name: fuentes
+          configMap: { name: grafana-datasources }
+        - name: proveedores
+          configMap: { name: grafana-proveedores }

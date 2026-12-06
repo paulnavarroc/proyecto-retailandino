@@ -1,0 +1,87 @@
+# Microservicio "carrito": carritos de compra por usuario (Redis). Valida productos contra el catálogo.
+apiVersion: v1
+kind: Service
+metadata:
+  name: carrito
+  namespace: privada
+  labels: { app: carrito, capa: api }
+spec:
+  type: ClusterIP            # balanceo interno entre las réplicas
+  selector: { app: carrito }
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: carrito
+  namespace: privada
+  labels: { app: carrito, capa: api }
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }   # actualizaciones sin corte
+  selector:
+    matchLabels: { app: carrito }
+  template:
+    metadata:
+      labels: { app: carrito, capa: api }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: /metrics
+    spec:
+      # Sin variables automáticas de Services (p. ej. REDIS_PORT=tcp://...) que pisan la configuración
+      enableServiceLinks: false
+      # Reparte las réplicas entre los 2 workers: si cae un nodo, la otra réplica sigue atendiendo
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: carrito }
+      tolerations:
+        - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 20 }
+        - { key: node.kubernetes.io/not-ready,   operator: Exists, effect: NoExecute, tolerationSeconds: 20 }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: carrito
+          image: retailandino/carrito:1.0
+          imagePullPolicy: IfNotPresent      # la imagen se carga en kind con "kind load"
+          ports:
+            - containerPort: 8000
+          env:
+            - { name: POD_NAME, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
+            - { name: REDIS_HOST, value: redis }
+            - { name: CATALOGO_URL, value: "http://catalogo:8000" }
+          # Cuotas explícitas de CPU, RAM y disco (la red se controla con NetworkPolicies)
+          resources:
+            requests: { cpu: 100m, memory: 128Mi, ephemeral-storage: 50Mi }
+            limits:   { cpu: 500m, memory: 256Mi, ephemeral-storage: 200Mi }
+          startupProbe:
+            httpGet: { path: /salud/vivo, port: 8000 }
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /salud/vivo, port: 8000 }
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /salud/listo, port: 8000 }
+            periodSeconds: 5
+            failureThreshold: 2
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 50Mi }

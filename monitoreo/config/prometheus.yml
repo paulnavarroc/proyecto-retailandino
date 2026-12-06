@@ -1,0 +1,101 @@
+# Configuración de Prometheus (base de datos de series temporales) para RetailAndino.
+global:
+  scrape_interval: 10s        # una muestra cada 10 s: suficiente para ver el escalado en vivo
+  evaluation_interval: 10s
+  external_labels:
+    cluster: retailandino
+
+rule_files:
+  - /etc/prometheus/reglas.yml
+
+scrape_configs:
+  # 1. El propio Prometheus
+  - job_name: prometheus
+    metrics_path: /prometheus/metrics
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # 2. Microservicios (catalogo, carrito, pagos): pods con la anotación prometheus.io/scrape=true
+  - job_name: microservicios
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [privada, publica]
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+        action: keep
+        regex: "true"
+      - source_labels: [__meta_kubernetes_pod_phase]
+        action: keep
+        regex: Running
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+        target_label: __metrics_path__
+        regex: (.+)
+      - source_labels: [__meta_kubernetes_pod_ip, __meta_kubernetes_pod_annotation_prometheus_io_port]
+        target_label: __address__
+        regex: (.+);(.+)
+        replacement: $1:$2
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        target_label: app
+      - source_labels: [__meta_kubernetes_pod_node_name]
+        target_label: nodo
+
+  # 3. CPU y RAM de cada contenedor (cAdvisor del kubelet, leído a través del API server)
+  - job_name: cadvisor
+    scheme: https
+    tls_config:
+      ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+    authorization:
+      credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+    kubernetes_sd_configs:
+      - role: node
+    relabel_configs:
+      - target_label: __address__
+        replacement: kubernetes.default.svc:443
+      - source_labels: [__meta_kubernetes_node_name]
+        regex: (.+)
+        target_label: __metrics_path__
+        replacement: /api/v1/nodes/$1/proxy/metrics/cadvisor
+      - source_labels: [__meta_kubernetes_node_name]
+        target_label: nodo
+    metric_relabel_configs:
+      # Solo se guardan las series que usa el dashboard (cAdvisor genera muchísimas)
+      - source_labels: [__name__]
+        action: keep
+        regex: container_cpu_usage_seconds_total|container_memory_working_set_bytes|container_network_(receive|transmit)_bytes_total|container_cpu_cfs_throttled_periods_total|container_cpu_cfs_periods_total
+
+  # 4. Estado de Kubernetes: réplicas, HPA, reinicios, nodos
+  - job_name: kube-state-metrics
+    static_configs:
+      - targets: ["kube-state-metrics.kube-system.svc.cluster.local:8080"]
+
+  # 5. Disponibilidad y latencia vistas "desde fuera" (sondeos HTTP del blackbox-exporter)
+  - job_name: disponibilidad
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets:
+          - http://ingress-nginx-controller.ingress-nginx.svc.cluster.local/api/catalogo/productos   # tienda completa vía balanceador
+          - http://web.publica.svc.cluster.local/salud
+          - http://catalogo.privada.svc.cluster.local:8000/salud/listo
+          - http://carrito.privada.svc.cluster.local:8000/salud/listo
+          - http://pagos.privada.svc.cluster.local:8000/salud/listo
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: objetivo
+      - source_labels: [__param_target]
+        regex: http://([a-z-]+)\..*
+        target_label: servicio
+      - source_labels: [__param_target]
+        regex: http://ingress-nginx-controller.*
+        target_label: servicio
+        replacement: tienda (ingress)
+      - target_label: __address__
+        replacement: blackbox-exporter.monitoreo.svc.cluster.local:9115

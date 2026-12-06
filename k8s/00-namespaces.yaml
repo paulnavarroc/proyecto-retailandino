@@ -1,0 +1,16 @@
+# Segmentación de red: cada namespace hace de "subred".
+#   publica -> zona expuesta (front web detrás del balanceador / Ingress)
+#   privada -> zona interna (microservicios, bases de datos, almacenamiento)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: publica
+  labels:
+    zona: publica
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: privada
+  labels:
+    zona: privada

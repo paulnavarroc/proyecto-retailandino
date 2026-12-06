@@ -1,0 +1,72 @@
+# Base de datos SQL (catálogo y pagos). Almacenamiento en BLOQUES mediante un volumen persistente (PVC).
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: privada
+  labels: { app: postgres, capa: datos }
+spec:
+  selector: { app: postgres }
+  ports:
+    - name: postgres
+      port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: privada
+  labels: { app: postgres, capa: datos }
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels: { app: postgres }
+  template:
+    metadata:
+      labels: { app: postgres, capa: datos }
+    spec:
+      # Sin variables automáticas de Services (p. ej. REDIS_PORT=tcp://...) que pisan la configuración
+      enableServiceLinks: false
+      securityContext:
+        fsGroup: 70
+      # Capa de datos fija en el nodo control-plane: los workers quedan "sin estado" y se pueden
+      # apagar en la prueba de caída sin perder la base de datos (sus volúmenes son locales al nodo).
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
+      tolerations:
+        - { key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule }
+        # Si el nodo cae, el pod se reprograma en otro nodo a los 20 s (por defecto serían 300 s)
+        - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 20 }
+        - { key: node.kubernetes.io/not-ready,   operator: Exists, effect: NoExecute, tolerationSeconds: 20 }
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - containerPort: 5432
+          env:
+            - { name: POSTGRES_USER,     valueFrom: { secretKeyRef: { name: credenciales, key: DB_USER } } }
+            - { name: POSTGRES_PASSWORD, valueFrom: { secretKeyRef: { name: credenciales, key: DB_PASSWORD } } }
+            - { name: POSTGRES_DB,       valueFrom: { secretKeyRef: { name: credenciales, key: DB_NAME } } }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          resources:
+            requests: { cpu: 200m, memory: 256Mi, ephemeral-storage: 100Mi }
+            limits:   { cpu: "1",  memory: 512Mi, ephemeral-storage: 500Mi }
+          readinessProbe:
+            exec: { command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""] }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            exec: { command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""] }
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 6
+          volumeMounts:
+            - { name: datos, mountPath: /var/lib/postgresql/data }
+  volumeClaimTemplates:
+    - metadata:
+        name: datos
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests: { storage: 2Gi }

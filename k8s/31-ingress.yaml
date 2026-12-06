@@ -1,0 +1,22 @@
+# Balanceador de carga de entrada (capa 7). Único punto expuesto hacia internet:
+# http://localhost:8088  ->  Ingress NGINX  ->  Service web (publica)  ->  pods web
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: tienda
+  namespace: publica
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "3"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "15"
+spec:
+  ingressClassName: nginx
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  number: 80

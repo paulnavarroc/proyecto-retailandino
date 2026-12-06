@@ -1,0 +1,84 @@
+# Reglas de "firewall" entre subredes (equivalen a Security Groups / NACL en AWS).
+# Por defecto se niega todo el tráfico de entrada y se abre solo lo necesario:
+#
+#   internet -> ingress-nginx -> web (publica) -> catalogo/carrito/pagos (privada) -> postgres/redis/objetos
+#
+# ---------- Zona pública ----------
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: denegar-todo
+  namespace: publica
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: web-desde-ingress
+  namespace: publica
+spec:
+  podSelector:
+    matchLabels: { app: web }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: ingress-nginx }
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: monitoreo }   # para el módulo 4A
+      ports:
+        - { port: 8080, protocol: TCP }
+---
+# ---------- Zona privada ----------
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: denegar-todo
+  namespace: privada
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# Las APIs solo aceptan tráfico del front web y de otras APIs de la zona privada
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: apis-desde-web-y-apis
+  namespace: privada
+spec:
+  podSelector:
+    matchLabels: { capa: api }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { zona: publica }
+          podSelector:
+            matchLabels: { app: web }
+        - podSelector:
+            matchLabels: { capa: api }
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: monitoreo }   # Prometheus lee /metrics
+      ports:
+        - { port: 8000, protocol: TCP }
+---
+# Las bases de datos y el almacenamiento solo aceptan tráfico de las APIs (nunca del front ni de fuera)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: datos-solo-desde-apis
+  namespace: privada
+spec:
+  podSelector:
+    matchLabels: { capa: datos }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { capa: api }
+      ports:
+        - { port: 5432, protocol: TCP }
+        - { port: 6379, protocol: TCP }
+        - { port: 8333, protocol: TCP }

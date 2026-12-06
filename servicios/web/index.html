@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RetailAndino · Tienda online</title>
+<style>
+  :root { --fondo:#0f172a; --tarjeta:#1e293b; --texto:#f8fafc; --suave:#94a3b8; --acento:#f59e0b; --ok:#22c55e; --error:#ef4444; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, Segoe UI, Roboto, sans-serif; background:var(--fondo); color:var(--texto); }
+  header { padding:16px 24px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; border-bottom:1px solid #334155; }
+  h1 { margin:0; font-size:22px; } h1 span { color:var(--acento); }
+  main { display:grid; grid-template-columns: 2fr 1fr; gap:24px; padding:24px; }
+  @media (max-width: 800px) { main { grid-template-columns: 1fr; } }
+  .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(180px,1fr)); gap:12px; }
+  .card { background:var(--tarjeta); border-radius:10px; padding:14px; }
+  .cat { color:var(--suave); font-size:12px; text-transform:uppercase; }
+  .precio { color:var(--acento); font-weight:700; font-size:18px; margin:6px 0 10px; }
+  button { background:var(--acento); color:#111; border:0; border-radius:8px; padding:8px 12px; font-weight:700; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  input, select { background:#0b1220; color:var(--texto); border:1px solid #334155; border-radius:8px; padding:7px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; } td { padding:4px 0; }
+  .pods { font-family: ui-monospace, Consolas, monospace; font-size:12px; color:var(--suave); white-space:pre-line; }
+  .ok { color:var(--ok); } .error { color:var(--error); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Retail<span>Andino</span> · Tienda online</h1>
+  <label>Usuario: <input id="usuario" value="cliente01" size="10"></label>
+</header>
+<main>
+  <section>
+    <h2>Catálogo</h2>
+    <div id="productos" class="grid">Cargando…</div>
+  </section>
+  <aside>
+    <div class="card">
+      <h2>Carrito</h2>
+      <table id="carrito"></table>
+      <p><b>Total: S/ <span id="total">0.00</span></b></p>
+      <select id="metodo">
+        <option>TARJETA_CREDITO</option><option>TARJETA_DEBITO</option><option>YAPE</option><option>PLIN</option>
+      </select>
+      <button id="pagar">Pagar</button>
+      <p id="resultado"></p>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <h3>¿Qué pod me atendió?</h3>
+      <div id="pods" class="pods">Aún nada.</div>
+    </div>
+  </aside>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const usuario = () => encodeURIComponent($("usuario").value.trim() || "cliente01");
+const atendidos = {};
+
+async function api(ruta, opciones = {}) {
+  const resp = await fetch("/api/" + ruta, { headers: { "Content-Type": "application/json" }, ...opciones });
+  const servicio = ruta.split("/")[0];
+  atendidos[servicio] = resp.headers.get("X-Atendido-Por") || "?";
+  atendidos.web = resp.headers.get("X-Web-Pod") || "?";
+  $("pods").textContent = Object.entries(atendidos).map(([s, p]) => s.padEnd(9) + p).join("\n");
+  const datos = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(datos.detail || resp.status);
+  return datos;
+}
+
+async function cargarCatalogo() {
+  try {
+    const { productos } = await api("catalogo/productos");
+    $("productos").innerHTML = productos.map(p => `
+      <div class="card">
+        <div class="cat">${p.categoria}</div>
+        <div>${p.nombre}</div>
+        <div class="precio">S/ ${p.precio.toFixed(2)}</div>
+        <button onclick="agregar('${p.id}')">Agregar</button>
+      </div>`).join("");
+  } catch (e) {
+    $("productos").innerHTML = `<p class="error">Catálogo no disponible (${e.message}). Reintentando…</p>`;
+    setTimeout(cargarCatalogo, 3000);
+  }
+}
+
+function pintarCarrito(c) {
+  $("carrito").innerHTML = c.items.map(i =>
+    `<tr><td>${i.cantidad} × ${i.nombre}</td><td align="right">S/ ${i.subtotal.toFixed(2)}</td></tr>`).join("");
+  $("total").textContent = c.total.toFixed(2);
+}
+
+async function verCarrito() {
+  try { pintarCarrito(await api("carrito/carrito/" + usuario())); } catch (e) { /* se reintenta al agregar */ }
+}
+
+async function agregar(id) {
+  try {
+    pintarCarrito(await api("carrito/carrito/" + usuario() + "/items",
+      { method: "POST", body: JSON.stringify({ producto_id: id, cantidad: 1 }) }));
+  } catch (e) { $("resultado").innerHTML = `<span class="error">${e.message}</span>`; }
+}
+
+$("pagar").onclick = async () => {
+  $("pagar").disabled = true;
+  try {
+    const r = await api("pagos/pagos", { method: "POST",
+      body: JSON.stringify({ usuario: decodeURIComponent(usuario()), metodo: $("metodo").value }) });
+    $("resultado").innerHTML = `<span class="${r.estado === "APROBADO" ? "ok" : "error"}">${r.estado}</span> · ${r.pago_id}<br>S/ ${r.total.toFixed(2)}`;
+    await verCarrito();
+  } catch (e) { $("resultado").innerHTML = `<span class="error">${e.message}</span>`; }
+  $("pagar").disabled = false;
+};
+
+$("usuario").onchange = verCarrito;
+cargarCatalogo();
+verCarrito();
+</script>
+</body>
+</html>
